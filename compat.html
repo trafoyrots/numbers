@@ -217,7 +217,7 @@ label{font-size:13px;color:#4a5058;font-weight:700;display:inline-flex;align-ite
 <body>
 <div class="container">
   <h1>🔗 궁합수 찾기</h1>
-  <div class="subtitle">최신 회차 본번호로 만든 3개 조합이 본번호에 들어 있는 해당 회차를 찾고, 그 다음 회차(보너스 포함)를 모아, 자주 나온 수·안 나온 수·궁합수를 분석합니다.</div>
+  <div class="subtitle">최신 회차 본번호로 만든 3개 조합이 본번호에 들어 있는 해당 회차를 찾고, 그 다음 회차(처음에는 보너스 포함, ④에서 뺄 수 있음)를 모아, 자주 나온 수·안 나온 수·궁합수를 분석합니다.</div>
 
   <div class="topbar">
     <nav class="tabs">
@@ -297,7 +297,11 @@ label{font-size:13px;color:#4a5058;font-weight:700;display:inline-flex;align-ite
           <button type="button" data-v="next" class="on">다음 회차</button>
           <button type="button" data-v="past">해당 회차</button>
         </span></label>
-        <span class="note">해당 회차 = 본번호 6개 · 다음 회차 = 본번호 6개 + 보너스</span>
+        <label>다음 회차 보너스 <span class="seg" id="segBonus">
+          <button type="button" data-v="in" class="on">넣기</button>
+          <button type="button" data-v="out">빼기</button>
+        </span></label>
+        <span class="note" id="targetNote">해당 회차 = 본번호 6개 · 다음 회차 = 본번호 6개 + 보너스</span>
       </div>
       <div class="chips" id="statChips"></div>
       <div class="two">
@@ -339,7 +343,7 @@ label{font-size:13px;color:#4a5058;font-weight:700;display:inline-flex;align-ite
       </div>
       <div class="chips" id="rareChips"></div>
       <div class="stat-box" style="margin-bottom:12px">
-        <h3>🔥 이 다음 회차들에서 나온 횟수별 번호 <small class="note">(본번호 6개 + 보너스)</small></h3>
+        <h3>🔥 이 다음 회차들에서 나온 횟수별 번호 <small class="note" id="rareLabel">(본번호 6개 + 보너스)</small></h3>
         <div class="cnt-groups" id="rareCnt"></div>
       </div>
       <div class="hits" id="rareList"></div>
@@ -349,23 +353,14 @@ label{font-size:13px;color:#4a5058;font-weight:700;display:inline-flex;align-ite
 <div class="toast" id="toast"></div>
 
 <script src="lotto_draws.js"></script>
+<script src="common.js"></script>
 <script>
 /* ============================================================
    공통
    ============================================================ */
 const $ = id => document.getElementById(id);
-const pad = n => String(n).padStart(2, '0');
-const isNum = n => Number.isInteger(n) && n >= 1 && n <= 45;
-function escapeHtml(v){
-  return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-function ballClass(n){
-  if(n <= 10) return 'yellow';
-  if(n <= 20) return 'blue';
-  if(n <= 30) return 'red';
-  if(n <= 40) return 'gray';
-  return 'green';
-}
+const {pad, isNum, escapeHtml, ballClass, fmtDate} = LC;
+const parseDate = v => LC.parseDate(v, true);   // 20261017 처럼 붙여 써도 됨
 const ball = (n, cls = '') => `<span class="ball ${ballClass(n)} ${cls}" data-n="${n}">${pad(n)}</span>`;
 let toastTimer = null;
 function toast(msg){
@@ -374,14 +369,6 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
 }
-// 날짜: "2026/10/10" ↔ UTC 시각
-function parseDate(v){
-  const m = String(v || '').match(/(20\d{2})\s*[\/.\-년]?\s*(\d{1,2})\s*[\/.\-월]?\s*(\d{1,2})/);
-  if(!m) return null;
-  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
-  return new Date(t).getUTCDate() === +m[3] ? t : null;
-}
-function fmtDate(t){ const d = new Date(t); return `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}`; }
 
 /* ============================================================
    당첨번호 저장소
@@ -389,48 +376,22 @@ function fmtDate(t){ const d = new Date(t); return `${d.getUTCFullYear()}/${pad(
    추가분 = 이 브라우저 localStorage (같은 회차면 추가분이 우선)
    한 회차 = {r: 회차, d: 추첨일, m: [번호 6개, 작은 순], b: 보너스}
    ============================================================ */
-const DB_KEY = 'lottoCompatDraws', UI_KEY = 'lottoCompatUi';
-const BASE_ROWS = Array.isArray(window.LOTTO_DRAWS) ? window.LOTTO_DRAWS : [];
-const toDraw = a => ({r: a[0], d: a[1], m: a.slice(2, 8), b: a[8]});
-const toRow = x => [x.r, x.d, ...x.m, x.b];
-const sameDraw = (x, y) => x.d === y.d && x.b === y.b && x.m.join() === y.m.join();
-
-let baseMap = new Map(), localMap = new Map();
+const UI_KEY = 'lottoCompatUi';
+const {toRow} = LC;
+let DB = null, baseMap = new Map(), localMap = new Map();
 let draws = [], byRound = new Map();   // 합친 결과 (회차 오름차순)
-
-function validDraw(x){
-  return Number.isInteger(x.r) && x.r >= 1 && Array.isArray(x.m) && x.m.length === 6 && x.m.every(isNum)
-    && isNum(x.b) && new Set([...x.m, x.b]).size === 7;
+// 불러오기·검사·저장은 common.js (세 페이지가 같은 방식)
+function sync(){
+  ({baseMap, localMap, draws, byRound} = DB);
+  LC.resetAnchor(); LC.anchor(DB);
+  LC.renderStale(DB, document.querySelector('.container'),
+    '아래 ①의 <b>🌐 최신 회차 자동으로 가져오기</b>나 <b>✏️ 직접 추가</b>로 채운 뒤, <b>💾 파일로 내보내기</b>로 받은 파일을 깃허브에 올려 주세요.');
 }
-function loadDb(){
-  BASE_ROWS.forEach(a => { const x = toDraw(a); if(validDraw(x)) baseMap.set(x.r, x); });
-  try{
-    (JSON.parse(localStorage.getItem(DB_KEY) || '[]')).forEach(a => {
-      const x = toDraw(a);
-      // 이미 GitHub 파일에 같은 내용이 들어갔으면 추가분에서 정리
-      if(validDraw(x) && !(baseMap.has(x.r) && sameDraw(baseMap.get(x.r), x))) localMap.set(x.r, x);
-    });
-  }catch(e){}
-  rebuild(); saveLocal();
-}
-function saveLocal(){
-  try{ localStorage.setItem(DB_KEY, JSON.stringify([...localMap.values()].sort((a, b) => a.r - b.r).map(toRow))); }catch(e){}
-}
-function rebuild(){
-  const all = new Map(baseMap);
-  localMap.forEach((x, r) => all.set(r, x));
-  draws = [...all.values()].sort((a, b) => a.r - b.r);
-  byRound = all;
-}
+function loadDb(){ DB = LC.loadDraws(); sync(); }
+function rebuild(){ LC.rebuild(DB); sync(); }
+function saveLocal(){ LC.saveLocal(DB); }
 const latest = () => draws[draws.length - 1];
-
-function putDraw(x){
-  x.m = [...x.m].sort((a, b) => a - b);
-  if(!validDraw(x)) return false;
-  if(baseMap.has(x.r) && sameDraw(baseMap.get(x.r), x)) localMap.delete(x.r);
-  else localMap.set(x.r, x);
-  return true;
-}
+const putDraw = x => LC.putDraw(DB, x);
 
 /* ---------- 목록 화면 ---------- */
 let listShown = 0;
@@ -502,9 +463,14 @@ function status(msg){ $('dbStatus').textContent = msg; }
 /* ---------- 동행복권에서 자동으로 가져오기 ---------- */
 const API = 'https://www.dhlottery.co.kr/lt645/selectPstLt645Info.do?srchLtEpsd=';
 async function fetchRound(r){
-  const res = await fetch(API + r, {cache: 'no-store'});
-  if(!res.ok) throw new Error('HTTP ' + res.status);
-  const it = (await res.json())?.data?.list?.[0];
+  let res;
+  try{ res = await fetch(API + r, {cache: 'no-store'}); }
+  catch(e){ const err = new Error('blocked'); err.kind = 'blocked'; throw err; }   // CORS 막힘 또는 인터넷 끊김
+  if(!res.ok){ const err = new Error('HTTP ' + res.status); err.kind = 'http'; throw err; }
+  let body;
+  try{ body = await res.json(); }
+  catch(e){ const err = new Error('형식'); err.kind = 'format'; throw err; }     // JSON이 아닌 답 (점검 화면 등)
+  const it = body?.data?.list?.[0];
   if(!it) return null;   // 아직 추첨 전
   const d = String(it.ltRflYmd);
   return {r: it.ltEpsd, d: `${d.slice(0, 4)}/${d.slice(4, 6)}/${d.slice(6, 8)}`,
@@ -526,7 +492,13 @@ $('btnFetch').onclick = async () => {
     if(added.length) toast(`${added.length}개 회차를 가져왔습니다`);
   }catch(e){
     rebuild(); saveLocal(); renderDb();
-    status(`동행복권 사이트에서 가져오지 못했습니다 (${e.message}). ✏️ 직접 추가로 넣어 주세요.` + (added.length ? ` (그 전까지 ${added.length}개는 저장됨)` : ''));
+    const why = {
+      blocked: '브라우저가 동행복권 사이트에 바로 연결하지 못했습니다. 그 사이트가 다른 주소(이 페이지)에서 오는 요청을 막는 경우가 많고, 인터넷이 끊겨도 이렇게 됩니다.',
+      http: `동행복권 사이트가 요청을 받지 않았습니다 (${e.message}).`,
+      format: '동행복권 사이트가 당첨번호 대신 다른 화면(점검·접속 제한 등)을 보냈습니다.'
+    }[e.kind] || `동행복권 사이트에서 가져오지 못했습니다 (${e.message}).`;
+    status(why + ' ✏️ 직접 추가로 넣어 주세요. 깃허브 자동 갱신을 켜 두었다면 일요일 오전에 lotto_draws.js가 저절로 바뀌니, 그 뒤 새로 고침해도 됩니다.'
+      + (added.length ? ` (그 전까지 ${added.length}개는 저장됨)` : ''));
   }finally{ btn.disabled = false; }
 };
 
@@ -573,7 +545,9 @@ function search(){
     const inCombo = combos.filter(c => c.every(n => pm.has(n)));
     if(!inCombo.length) return;
     inCombo.forEach(c => comboCnt.get(ckey(c)).n++);
-    hits.push({p, next: byRound.get(p.r + 1) || null, shared: p.m.filter(n => B.has(n)), inCombo});
+    // 다음 회차가 고른 최신 회차 자신이면(바로 앞 회차가 해당 회차일 때) 통계에 넣지 않음: 최신 회차 번호가 한 번 더 세어지므로
+    const nx = byRound.get(p.r + 1) || null, self = !!nx && nx.r >= base.r;
+    hits.push({p, next: self ? null : nx, selfNext: self ? nx : null, shared: p.m.filter(n => B.has(n)), inCombo});
   });
   S = {base, hits, comboCnt: [...comboCnt.values()]};
   comboFilter = null; hitShown = 30; picks = [];
@@ -608,7 +582,7 @@ $('comboBox').addEventListener('click', e => {
 /* ============================================================
    ③ 목록 필터 (구분 · 동끝 · 조합) + ④ 통계
    ============================================================ */
-let ui = {dg: 0, dgOn: 'past', sort: 'recent', target: 'next', cn: 1};
+let ui = {dg: 0, dgOn: 'past', sort: 'recent', target: 'next', cn: 1, bonus: 'in'};
 let comboFilter = null, hitShown = 30, picks = [], pickCtx = null;   // picks = 고른 번호 (최대 3개)
 
 // 동끝: 끝수가 같은 번호가 n개 이상인 묶음 → 해당 번호들
@@ -637,8 +611,9 @@ function filteredHits(){
   return list.sort(by);
 }
 
-// 다음 회차는 보너스까지 7개
-const nextNums = h => h.next ? [...h.next.m, h.next.b] : null;
+// 다음 회차 번호: 보너스 넣기(기본, 7개) · 빼기(본번호 6개)
+const nextNums = h => h.next ? (ui.bonus === 'in' ? [...h.next.m, h.next.b] : h.next.m.slice()) : null;
+const nextLabel = () => ui.bonus === 'in' ? '본번호 6개 + 보너스' : '본번호 6개만, 보너스 뺌';
 function drawBalls(x, B, dg, withBonus){
   const D = new Set(dg);
   const one = n => ball(n, [B && B.has(n) ? 'hit' : '', D.has(n) ? 'dg' : ''].join(' '));
@@ -654,7 +629,8 @@ function hitCard(h, B, only){
         ${only && cs.length > 1 ? `<span class="tag dup">⚠ 조합 ${cs.length}개가 같은 회차 · 1번만 셈</span>` : ''}
         <span class="combos-in">${only ? '이 조합: ' : ''}${cs.join(', ')}</span></div>
       <div class="hit-line"><span>해당 회차 ${escapeHtml(h.p.d)}</span>${drawBalls(h.p, B, ui.dgOn === 'past' ? dgP : [], false)}</div>
-      <div class="hit-line"><span>다음 ${h.next ? `제 ${h.next.r}회` : '회차'}</span>${h.next ? drawBalls(h.next, B, ui.dgOn === 'next' ? dgN : [], true) : '<span class="note">다음 회차 정보 없음</span>'}</div>
+      <div class="hit-line"><span>다음 ${h.next ? `제 ${h.next.r}회` : h.selfNext ? `제 ${h.selfNext.r}회` : '회차'}</span>${h.next ? drawBalls(h.next, B, ui.dgOn === 'next' ? dgN : [], ui.bonus === 'in')
+        : h.selfNext ? '<span class="note">고른 최신 회차 자신이라 통계에서 뺐습니다</span>' : '<span class="note">다음 회차 정보 없음</span>'}</div>
     </div>`;
 }
 // 나온 횟수별 번호 줄 (많이 나온 순, 0회 = 안 나온 수)
@@ -664,9 +640,10 @@ function countLines(sets, B, pickable){
   const groups = new Map();
   for(let n = 1; n <= 45; n++){ if(!groups.has(cnt[n])) groups.set(cnt[n], []); groups.get(cnt[n]).push(n); }
   const pct = c => Math.round(c / sets.length * 100);
-  const html = [...groups.keys()].sort((a, b) => b - a).map(c =>
+  const keys = [...groups.keys()].sort((a, b) => b - a), total = sets.reduce((t, s) => t + s.length, 0);
+  const html = LC.withAvgLine(keys, keys.map(c =>
     `<div class="cnt-line${c ? '' : ' zero'}"><b>${c}회</b><small>${c ? pct(c) + '%' : '없음'}</small>
-      ${groups.get(c).map(n => ball(n, (pickable ? 'pick' : '') + (B.has(n) ? ' hit' : '') + (pickable && picks.includes(n) ? ' sel' : ''))).join('')}</div>`).join('')
+      ${groups.get(c).map(n => ball(n, (pickable ? 'pick' : '') + (B.has(n) ? ' hit' : '') + (pickable && picks.includes(n) ? ' sel' : ''))).join('')}</div>`), total)
     + (cnt.slice(1).every(c => c) ? '<div class="cnt-line zero"><b>0회</b><small>없음</small><span class="note">1~45 모두 한 번 이상 나왔습니다</span></div>' : '');
   return {cnt, html};
 }
@@ -695,8 +672,12 @@ function renderStats(list){
   const sets = list.map(h => ui.target === 'next' ? nextNums(h) : h.p.m).filter(Boolean);
   const B = new Set(S.base.m);
   const {cnt, html: cntHtml} = countLines(sets, B, true);
-  $('statChips').innerHTML = `<span class="chip">${ui.target === 'next' ? '다음 회차' : '해당 회차'} <b>${sets.length}</b>개 · 번호 ${ui.target === 'next' ? '7개씩 (보너스 포함)' : '6개씩 (본번호)'}</span>
-    <span class="chip">테두리 = 최신 회차(제 ${S.base.r}회) 번호</span>`;
+  const selfCnt = list.filter(h => h.selfNext).length, total = sets.reduce((t, s) => t + s.length, 0);
+  $('targetNote').textContent = `해당 회차 = 본번호 6개 · 다음 회차 = ${nextLabel()}`;
+  $('statChips').innerHTML = `<span class="chip">${ui.target === 'next' ? '다음 회차' : '해당 회차'} <b>${sets.length}</b>개 · 번호 ${ui.target === 'next' ? (ui.bonus === 'in' ? '7개씩 (보너스 포함)' : '6개씩 (보너스 뺌)') : '6개씩 (본번호)'}</span>
+    <span class="chip">테두리 = 최신 회차(제 ${S.base.r}회) 번호</span>
+    ${total ? `<span class="chip">${LC.averageNote(total)}</span>` : ''}
+    ${ui.target === 'next' && selfCnt ? `<span class="chip">다음 회차가 최신 회차 자신인 ${selfCnt}개는 뺌</span>` : ''}`;
   if(!sets.length){
     ['cntGroups', 'pairList', 'pickMates'].forEach(id => $(id).innerHTML = '<div class="empty">분석할 회차가 없습니다.</div>');
     renderBaseMates(); return;
@@ -840,9 +821,15 @@ $('markRows').addEventListener('keydown', e => {
   if(MARK_ADVANCE.has(e.key)){ e.preventDefault(); finalizeMark(el); focusMark(cs[i + 1]); if(S) renderBaseMates(); }
   else if(e.key === 'Backspace' && !el.value){ e.preventDefault(); focusMark(cs[i - 1]); }
 });
-$('markRows').addEventListener('mousedown', e => {
+// 칸을 누르면 값을 지우지 않고 골라 둠: 바로 치면 새 번호로 바뀌고, 지우려면 Backspace나 [지우기]
+$('markRows').addEventListener('focusin', e => {
   const el = e.target.closest('input[data-k]');
-  if(el && el.value){ el.value = ''; saveMark(el); if(S) renderBaseMates(); }
+  if(el){ el.dataset.justFocused = '1'; setTimeout(() => { if(document.activeElement === el) el.select(); }, 0); }
+});
+// 누르는 순간 고른 글자가 마우스를 뗄 때 풀리지 않게
+$('markRows').addEventListener('mouseup', e => {
+  const el = e.target.closest('input[data-k]');
+  if(el && el.dataset.justFocused){ e.preventDefault(); delete el.dataset.justFocused; }
 });
 $('markRows').addEventListener('focusout', e => {
   const el = e.target.closest('input[data-k]');
@@ -904,7 +891,7 @@ function printMates(){
       ${html('baseMates')}${legend('당번 (오렌지 ✕)', markSet('w'))}${legend('모의 번호 (보라색 ✕)', markSet('m'))}${legend('직전 1회차', markSet('p1'))}${legend('직전 2회차', markSet('p2'))}</div>
     <div class="pm-sec"><h3>⑤ 해당 회차가 ${ui.cn}개뿐인 조합의 다음 회차</h3>
       <div class="chips">${html('rareChips')}</div>
-      <h3 style="margin-top:10px">🔥 이 다음 회차들에서 나온 횟수별 번호 <small class="note">(본번호 6개 + 보너스)</small></h3>
+      <h3 style="margin-top:10px">🔥 이 다음 회차들에서 나온 횟수별 번호 <small class="note">(${nextLabel()})</small></h3>
       <div class="cnt-groups">${html('rareCnt')}</div>
       <div class="hits" style="margin-top:10px">${html('rareList')}</div></div>`;
   const pageStyle = document.createElement('style');
@@ -930,12 +917,15 @@ function renderRare(){
   const dups = list.filter(h => h.inCombo.filter(c => keys.has(ckey(c))).length > 1).length;
   $('rareChips').innerHTML = `<span class="chip">해당 회차 ${ui.cn}개뿐인 조합 <b>${cs.length}</b>개</span>`
     + cs.map(c => `<span class="chip"><b>${ckey(c)}</b></span>`).join('')
-    + `<span class="chip">다음 회차 <b>${sets.length}</b>개 · 번호 7개씩</span>`
+    + `<span class="chip">다음 회차 <b>${sets.length}</b>개 · 번호 ${ui.bonus === 'in' ? '7개씩 (보너스 포함)' : '6개씩 (보너스 뺌)'}</span>`
+    + (list.some(h => h.selfNext) ? `<span class="chip">다음 회차가 최신 회차 자신인 ${list.filter(h => h.selfNext).length}개는 뺌</span>` : '')
+    + (sets.length ? `<span class="chip">${LC.averageNote(sets.reduce((t, s) => t + s.length, 0))}</span>` : '')
     + (dups ? `<span class="chip dup">⚠ 조합 여러 개가 같은 회차 <b>${dups}</b>개 → 1번만 셈 (조합 ${cs.length}개 × 해당 회차 ${ui.cn}개 = ${cs.length * ui.cn}개 → ${list.length}개)</span>` : '');
   if(!sets.length){
     $('rareCnt').innerHTML = $('rareList').innerHTML = `<div class="empty">해당 회차가 ${ui.cn}개뿐인 조합이 없습니다.</div>`;
     return;
   }
+  $('rareLabel').textContent = `(${nextLabel()})`;
   $('rareCnt').innerHTML = countLines(sets, B, false).html;
   $('rareList').innerHTML = list.map(h => hitCard(h, B, h.inCombo.filter(c => keys.has(ckey(c))))).join('');
 }
@@ -949,13 +939,13 @@ function bindSeg(id, key, num){
     syncUi(); hitShown = 30; renderResults(); saveUi();
   });
 }
-bindSeg('segDg', 'dg', true); bindSeg('segDgOn', 'dgOn'); bindSeg('segTarget', 'target'); bindSeg('segCn', 'cn', true);
+bindSeg('segDg', 'dg', true); bindSeg('segDgOn', 'dgOn'); bindSeg('segTarget', 'target'); bindSeg('segCn', 'cn', true); bindSeg('segBonus', 'bonus');
 $('sortBy').onchange = () => { ui.sort = $('sortBy').value; renderResults(); saveUi(); };
 $('baseRound').onchange = () => { if(S) search(); };
 
 function syncUi(){
   const seg = (id, v) => $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(v)));
-  seg('segDg', ui.dg); seg('segDgOn', ui.dgOn); seg('segTarget', ui.target); seg('segCn', ui.cn);
+  seg('segDg', ui.dg); seg('segDgOn', ui.dgOn); seg('segTarget', ui.target); seg('segCn', ui.cn); seg('segBonus', ui.bonus);
   $('sortBy').value = ui.sort;
 }
 function saveUi(){
@@ -967,8 +957,9 @@ loadDb();
 renderDb();
 let saved = {};
 try{ saved = JSON.parse(localStorage.getItem(UI_KEY) || '{}'); }catch(e){}
-['dg', 'dgOn', 'sort', 'target', 'cn'].forEach(k => { if(saved[k] !== undefined) ui[k] = saved[k]; });
+['dg', 'dgOn', 'sort', 'target', 'cn', 'bonus'].forEach(k => { if(saved[k] !== undefined) ui[k] = saved[k]; });
 if(!['recent', 'old', 'shared'].includes(ui.sort)) ui.sort = 'recent';
+if(!['in', 'out'].includes(ui.bonus)) ui.bonus = 'in';
 syncUi();
 if(draws.length) search();   // 기본: 최신 회차로 바로 찾아 둠
 // index.html 인쇄 메뉴의 "궁합수 분석 인쇄"로 열렸을 때

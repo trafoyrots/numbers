@@ -116,7 +116,8 @@ button.secondary{border:0;border-radius:10px;padding:11px 16px;cursor:pointer;ba
     </div>
     <div id="baseBox"></div>
     <div class="draw-list" id="drawList"></div>
-    <div class="note no-print" style="margin-top:10px">테두리 진한 공 = 기준 회차 본번호와 같은 수. 당첨번호는 <a href="compat.html">궁합수 찾기</a>와 같은 자료(<code>lotto_draws.js</code> + 이 브라우저에 추가한 회차)를 씁니다.</div>
+    <div class="note no-print" style="margin-top:10px">테두리 진한 공 = 기준 회차 본번호와 같은 수. 당첨번호는 <a href="compat.html">궁합수 찾기</a>와 같은 자료(<code>lotto_draws.js</code> + 이 브라우저에 추가한 회차)를 씁니다.
+      이 페이지는 보너스 번호를 기본 번호와 <b>따로</b> 셉니다. (궁합수 찾기의 '다음 회차' 통계는 처음에 보너스를 넣어 세고, 거기서 넣기·빼기를 고를 수 있습니다.)</div>
   </div>
 
   <div class="card">
@@ -137,28 +138,17 @@ button.secondary{border:0;border-radius:10px;padding:11px 16px;cursor:pointer;ba
 </div>
 
 <script src="lotto_draws.js"></script>
+<script src="common.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const pad = n => String(n).padStart(2, '0');
-const isNum = n => Number.isInteger(n) && n >= 1 && n <= 45;
-function ballClass(n){
-  if(n <= 10) return 'yellow';
-  if(n <= 20) return 'blue';
-  if(n <= 30) return 'red';
-  if(n <= 40) return 'gray';
-  return 'green';
-}
+const {pad, ballClass} = LC;
 const ball = (n, cls = '') => `<span class="ball ${ballClass(n)} ${cls}">${pad(n)}</span>`;
 
-/* 당첨번호: lotto_draws.js + 궁합수 찾기에서 이 브라우저에 추가한 회차 (같은 회차면 추가분 우선) */
-const DB_KEY = 'lottoCompatDraws', UI_KEY = 'lottoCycleUi';
-const toDraw = a => ({r: a[0], d: a[1], m: a.slice(2, 8), b: a[8]});
-const validDraw = x => Number.isInteger(x.r) && x.r >= 1 && Array.isArray(x.m) && x.m.length === 6 && x.m.every(isNum)
-  && isNum(x.b) && new Set([...x.m, x.b]).size === 7;
-const byRound = new Map();
-(Array.isArray(window.LOTTO_DRAWS) ? window.LOTTO_DRAWS : []).forEach(a => { const x = toDraw(a); if(validDraw(x)) byRound.set(x.r, x); });
-try{ JSON.parse(localStorage.getItem(DB_KEY) || '[]').forEach(a => { const x = toDraw(a); if(validDraw(x)) byRound.set(x.r, x); }); }catch(e){}
-const latestRound = byRound.size ? Math.max(...byRound.keys()) : 0;
+/* 당첨번호: lotto_draws.js + 궁합수 찾기에서 이 브라우저에 추가한 회차 (같은 회차면 추가분 우선, common.js) */
+const UI_KEY = 'lottoCycleUi';
+const DB = LC.loadDraws(), byRound = DB.byRound;
+LC.renderStale(DB, document.querySelector('.container'), '<a href="compat.html">궁합수 찾기</a>에서 새 회차를 가져오거나, 최신 <code>lotto_draws.js</code>를 깃허브에 올려 주세요.');
+const latestRound = DB.draws.length ? DB.draws[DB.draws.length - 1].r : 0;
 
 function loadUi(){
   try{ return JSON.parse(localStorage.getItem(UI_KEY) || '{}'); }catch(e){ return {}; }
@@ -204,12 +194,13 @@ function render(){
   const kc = Math.min(2, Math.floor(keys.length / 2)) || 1, kh = Math.max(1, Math.min(3, keys.length - kc));
   $('hot').innerHTML = keys.slice(0, kh).map(line).join('');
   $('cold').innerHTML = keys.length > 1 ? keys.slice(-kc).reverse().map(line).join('') : '<div class="empty">모든 수가 같은 횟수입니다.</div>';
-  $('allCnt').innerHTML = keys.map(line).join('');
+  $('allCnt').innerHTML = LC.withAvgLine(keys, keys.map(line), rows.length * 6);
   const span = rows.length ? rows[rows.length - 1].r + '~' + rows[0].r + '회 중 ' + gap + '회 간격' : '-';
-  $('cntNote').innerHTML = `${rows.length}개 회차(${span})의 기본 번호 ${rows.length * 6}개만 셌습니다. 보너스 번호는 ③에서 따로 셉니다.`;
+  $('cntNote').innerHTML = `${rows.length}개 회차(${span})의 기본 번호 ${rows.length * 6}개만 셌습니다. 보너스 번호는 ③에서 따로 셉니다.`
+    + (rows.length ? `<br>${LC.averageNote(rows.length * 6)}. 회차 수가 이 정도로 적으면 0회와 4회처럼 벌어지는 일도 우연으로 흔히 생깁니다.` : '');
   const bkeys = [...bgroups.keys()].filter(c => c).sort((a, b) => b - a);
   $('bnCnt').innerHTML = bkeys.length ? bkeys.map(lineOf(bgroups)).join('') : '<div class="empty">보너스 번호가 없습니다.</div>';
-  $('bnNote').innerHTML = rows.length ? `${rows.length}개 회차의 보너스 번호 ${rows.length}개를 셌습니다. 나오지 않은 수 ${(bgroups.get(0) || []).length}개는 목록에서 뺐습니다.` : '';
+  $('bnNote').innerHTML = rows.length ? `${rows.length}개 회차의 보너스 번호 ${rows.length}개를 셌습니다. 나오지 않은 수 ${(bgroups.get(0) || []).length}개는 목록에서 뺐습니다. ${LC.averageNote(rows.length)}.` : '';
 }
 
 const ui = loadUi();
